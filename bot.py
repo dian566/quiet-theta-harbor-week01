@@ -163,6 +163,25 @@ class Bot:
             log(f"ORDER REFUSED {side} {qty} {symbol} ({why}): {exc}")
             return None
         order = accepted.get("order", {})
+        # Fills settle asynchronously: the acceptance snapshot shows
+        # filled_qty 0 even for market orders that fill a second
+        # later, so poll the order before judging the leg.
+        for _ in range(15):
+            if float(order.get("filled_qty") or 0) > 0:
+                break
+            if str(order.get("status", "")).lower() in (
+                    "rejected", "cancelled", "canceled", "expired"):
+                break
+            time.sleep(2)
+            try:
+                doc = http_json(
+                    f"{API}/v1/orders?client_order_id="
+                    f"{urllib.parse.quote(cid, safe='')}", key=self.key)
+                items = doc.get("items", [])
+                if items:
+                    order = items[0]
+            except Exception as exc:
+                log(f"order poll {cid} failed: {exc}")
         log(f"ORDER {side} {qty} {symbol} id={cid} "
             f"status={order.get('status')} filled_qty={order.get('filled_qty')} "
             f"avg_price={order.get('avg_price')} ({why})")
